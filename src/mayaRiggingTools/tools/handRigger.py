@@ -1,4 +1,6 @@
 #Send To Maya: alt-shift-m
+#This will be a new rigger for hands 
+import mayaRiggingTools.core.mayaWidget # Imports mayaWidget module from the mayaRiggingTools
 import mayaRiggingTools.core.mayaWidget # Imports mayaWidget module from the mayaRiggingTools
 import mayaRiggingTools.core.mayaUtlities # Imports mayaUtilities module
 
