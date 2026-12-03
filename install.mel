@@ -49,6 +49,7 @@ global proc AddPluginToShelf(string $scriptName, string $label)
 
 AddPluginToShelf("limbRigger", "Limb Rigger");
 AddPluginToShelf("handRigger", "Hand Rigger");
+AddPluginToShelf("CarRigger", "Car Rigger");
 
 
 
