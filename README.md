@@ -77,14 +77,12 @@ This is the rigging tools to help sped up rigging in Maya
 5. Load each wheel with its **<<<** button
 6. Click **Build Car Rig**. The whole build is one undo step
 
-### Live roll vs. baked roll
-- **Live** (Use Baked Roll off): the wheels roll while you drag or rotate the master in the viewport. It works like an odometer, adding up each step since the last update, so the result depends on the order you moved things. Jumping between frames or scrubbing backward through a curve can leave the wheels at a different angle than playing from the start
-- **Baked** (Use Baked Roll on): after keying the master, enter the rig's prefix and click **Bake Wheel Roll**. It measures the path through the time slider range (4 samples per frame) and keys the roll distance on every frame, so scrubbing and jumping always give the same result. Bake again after changing the animation
+### Wheel roll
+- The wheels roll live while you drag or rotate the master in the viewport, or while keyed motion plays. It works like an odometer, adding up each step since the last update. Jumping between frames or scrubbing backward through a curve can therefore leave the wheels at a slightly different angle than playing from the start
 
 ### Controls
 - **master_ctrl** (yellow circle with an arrow): moves and rotates the whole car. The wheels roll from how far the master moves along the car's own forward arrow, in any heading. One tire circumference gives one full revolution, and backing up rolls the other way. Sliding sideways or turning in place adds no roll
   - **Wheel Spin**: extra spin in degrees, added on top of the automatic roll
-  - **Use Baked Roll**: off means live roll, on means the wheels use the keys made by **Bake Wheel Roll**
 - **body_ctrl** (blue four-arrow curve above the roof): the body suspension. **Translate Y** lifts the body, **Rotate X** pitches it forward or backward, and **Rotate Z** rolls it side to side. Its pivot is at the center of the body, and the wheels stay on the road
 - **wheel_ctrl** (orange circles): translate a single wheel. **Spin Offset** adds extra spin to that wheel only. **Wheel Radius** comes from the wheel's bounding box and drives the automatic roll. Edit it in the Channel Box if a wheel rolls too fast or too slow
 - **steer_loc** (green locator in front of the car): slide it along X to steer. Centered is straight ahead
@@ -92,7 +90,7 @@ This is the rigging tools to help sped up rigging in Maya
 ### Outliner hierarchy
 ```
 <prefix>_rig_grp
-  <prefix>_wheelRoll_data              (hidden: Live Roll and Baked Roll distances)
+  <prefix>_wheelRoll_data              (hidden: Live Roll distance)
   <prefix>_master_ctrl_grp
     <prefix>_master_ctrl
       <prefix>_skeleton_grp
@@ -121,7 +119,6 @@ This is the rigging tools to help sped up rigging in Maya
   - **ValidateInputs / MeasureWheel**: check the inputs before any node is created
   - **BuildRig**: builds the master control, body control and joints, the wheel control/steer/spin groups and joints, then parents the geometry to the joints
   - **BuildWheelRollTracker**: builds the vectorProduct nodes that read the master's world position and forward direction, plus the live roll expression
-  - **BakeWheelRoll**: keys the roll distance across the time slider (the **Bake Wheel Roll** button)
   - **CreateFourArrowCurve**: the body suspension control's shape
   - **BuildSteering**: builds the steering reference and locator, plus the expressions that turn the locator's offset into one steer angle
 #### WheelRowWidget

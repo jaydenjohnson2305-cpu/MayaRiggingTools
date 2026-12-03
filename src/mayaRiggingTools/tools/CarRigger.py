@@ -30,7 +30,6 @@ from PySide6.QtGui import QRegularExpressionValidator
 
 DEFAULT_WHEEL_LABELS = ["Front Left", "Front Right", "Rear Left", "Rear Right"] # Labels for the first four rows
 MAX_WHEELS = 12
-ROLL_BAKE_SAMPLES_PER_FRAME = 4 # Bake Wheel Roll measures the path 4 times per frame so curves are followed closely
 
 CONTROLLER_THICKNESS = 2
 MASTER_COLOR = (1.0, 1.0, 0.0) # yellow
@@ -93,17 +92,6 @@ def CreateJoint(name, position, parent):
     jnt = mc.joint(n=name, p=position)
     mc.parent(jnt, parent)
     return jnt
-
-
-def ProjectedForwardDistance(prevPos, pos, prevFwd, fwd):
-    # Signed distance moved along the car's horizontal forward direction between two samples.
-    # Same math as the live roll expression: average the two headings, ignore Y, then take the dot product.
-    dirX = prevFwd[0] + fwd[0]
-    dirZ = prevFwd[2] + fwd[2]
-    length = math.hypot(dirX, dirZ)
-    if length < 0.000001:
-        return 0.0
-    return ((pos[0] - prevPos[0]) * dirX + (pos[2] - prevPos[2]) * dirZ) / length
 
 
 def StyleController(ctrl, color):
@@ -220,9 +208,6 @@ class CarRigger:
         masterPos = (bodyCenter[0], groundY, bodyCenter[2])
         CreateOffsetGroup(masterCtrl, masterPos, rigGrp)
         mc.addAttr(masterCtrl, ln="wheelSpin", nn="Wheel Spin", at="double", dv=0, k=True) # Degrees, added on top of the auto roll
-        # Off = live roll (follows the master while you drag it). On = baked roll keys (made by Bake Wheel Roll).
-        mc.addAttr(masterCtrl, ln="useBakedRoll", nn="Use Baked Roll", at="bool", dv=False)
-        mc.setAttr(f"{masterCtrl}.useBakedRoll", channelBox=True)
         LockAndHide(masterCtrl, ["sx", "sy", "sz", "v"])
         StyleController(masterCtrl, MASTER_COLOR)
 
@@ -271,13 +256,11 @@ class CarRigger:
 
             spinGrp = mc.group(empty=True, n=f"{wheelName}_spin_grp", p=spinParent)
             # Auto roll: the roll distance is how far the car has driven along its own forward direction
-            # (live or baked, see BuildWheelRollTracker). One circumference (2 * pi * radius) = 360 degrees.
+            # (see BuildWheelRollTracker). One circumference (2 * pi * radius) = 360 degrees.
             # Every spin group starts with zero rotation, so +rotateX rolls the top of the wheel forward (+Z)
             # on both sides of the car, and a negative distance rolls it backward.
             mc.expression(n=f"{wheelName}_spin_expr", s=(
-                f"float $distance = {rollData}.liveRoll;\n"
-                f"if ({masterCtrl}.useBakedRoll) $distance = {rollData}.bakedRoll;\n"
-                f"float $autoRoll = $distance / (2 * 3.14159265 * {wheelCtrl}.wheelRadius) * 360;\n"
+                f"float $autoRoll = {rollData}.liveRoll / (2 * 3.14159265 * {wheelCtrl}.wheelRadius) * 360;\n"
                 f"{spinGrp}.rotateX = $autoRoll + {masterCtrl}.wheelSpin + {wheelCtrl}.spinOffset;"))
 
             wheelJnt = CreateJoint(f"{wheelName}_wheel_jnt", wheel.hubPos, rootJnt)
@@ -341,14 +324,11 @@ class CarRigger:
         mc.setAttr(f"{fwdVp}.input1", 0, 0, 1, type="double3")
         mc.connectAttr(f"{masterCtrl}.worldMatrix[0]", f"{fwdVp}.matrix")
 
-        # The roll distances live on a hidden node outside the master, so the master never feeds back into itself.
-        #   liveRoll:  written by the live expression below
-        #   bakedRoll: keyed by the Bake Wheel Roll button
+        # The roll distance (liveRoll) lives on a hidden node outside the master, so the master never feeds back into itself.
         rollData = mc.group(empty=True, n=f"{p}_wheelRoll_data", p=rigGrp)
         mc.setAttr(f"{rollData}.v", 0)
         mc.addAttr(rollData, ln="liveRoll", nn="Live Roll", at="double", dv=0)
         mc.setAttr(f"{rollData}.liveRoll", channelBox=True)
-        mc.addAttr(rollData, ln="bakedRoll", nn="Baked Roll", at="double", dv=0, k=True)
 
         # LIVE ROLL: an odometer. Every time Maya evaluates the expression (while you drag the master, or on a
         # frame change) it takes the step since the last evaluation, flattens it to X/Z, projects it onto the
@@ -383,46 +363,6 @@ class CarRigger:
             f"{rollData}.liveRoll = {g}_distance;"))
         return rollData
 
-    def BakeWheelRoll(self):
-        # BAKED ROLL: walks the timeline from the start frame, using the same projection as the live roll,
-        # and keys the total distance on every frame. Keys give the same answer however you scrub or jump.
-        p = self.prefix
-        if not p:
-            raise CarRiggerException("Please enter the car name / prefix of the rig to bake")
-        masterCtrl = f"{p}_master_ctrl"
-        rollData = f"{p}_wheelRoll_data"
-        posDm = f"{p}_rollPos_dm"
-        fwdVp = f"{p}_rollFwd_vp"
-        for node in [masterCtrl, rollData, posDm, fwdVp]:
-            if not mc.objExists(node):
-                raise CarRiggerException(f"Could not find {node}. Rebuild the rig with this version of Car Rigger")
-
-        start = mc.playbackOptions(q=True, min=True)
-        end = mc.playbackOptions(q=True, max=True)
-        sampleCount = int(round((end - start) * ROLL_BAKE_SAMPLES_PER_FRAME))
-
-        mc.undoInfo(openChunk=True, chunkName="BakeWheelRoll")
-        try:
-            mc.cutKey(rollData, at="bakedRoll", clear=True) # Remove the previous bake
-            # getAttr with time= evaluates the master at that time without moving the time slider
-            prevPos = mc.getAttr(f"{posDm}.outputTranslate", time=start)[0]
-            prevFwd = mc.getAttr(f"{fwdVp}.output", time=start)[0]
-            distance = 0.0
-            mc.setKeyframe(rollData, at="bakedRoll", t=start, v=distance)
-            for sample in range(1, sampleCount + 1):
-                time = start + float(sample) / ROLL_BAKE_SAMPLES_PER_FRAME
-                pos = mc.getAttr(f"{posDm}.outputTranslate", time=time)[0]
-                fwd = mc.getAttr(f"{fwdVp}.output", time=time)[0]
-                distance += ProjectedForwardDistance(prevPos, pos, prevFwd, fwd)
-                prevPos, prevFwd = pos, fwd
-                if sample % ROLL_BAKE_SAMPLES_PER_FRAME == 0: # Key whole frames only
-                    mc.setKeyframe(rollData, at="bakedRoll", t=time, v=distance)
-            mc.keyTangent(rollData, at="bakedRoll", itt="linear", ott="linear")
-            mc.setAttr(f"{masterCtrl}.useBakedRoll", True)
-        finally:
-            mc.undoInfo(closeChunk=True)
-        print(f"Baked wheel roll for {p} from frame {start} to {end}")
-
     def BuildSteering(self, steerWheels, steerGrps, masterCtrl, locatorZ, carSize):
         p = self.prefix
         steeringGrp = mc.group(empty=True, n=f"{p}_steering_grp", p=masterCtrl) # Follows the master
@@ -455,7 +395,6 @@ class CarRigger:
         # One steering angle for every steerable wheel. Positive rotateY turns the nose toward +X (left).
         for steerGrp in steerGrps:
             mc.expression(s=f"{steerGrp}.rotateY = {steerRef}.steerAngle;", n=f"{steerGrp}_expr")
-
 
 class WheelRowWidget(QWidget):
     # One row in the UI: label, wheel geometry, load button, steers checkbox
@@ -552,15 +491,6 @@ class CarRiggerWidget(QMayaWidget):
         buildBtn.clicked.connect(self.BuildBtnClicked)
         masterLayout.addWidget(buildBtn)
 
-        bakeNote = QLabel("Wheel roll is live while you drag the master. For keyed animation, click Bake Wheel Roll "
-                          "(uses the prefix above and the time slider range) so scrubbing always matches. "
-                          "Re-bake after changing the animation, or turn off Use Baked Roll on the master to go back to live.")
-        bakeNote.setWordWrap(True)
-        masterLayout.addWidget(bakeNote)
-        bakeBtn = QPushButton("Bake Wheel Roll")
-        bakeBtn.clicked.connect(self.BakeBtnClicked)
-        masterLayout.addWidget(bakeBtn)
-
         self.wheelCountSpinBox.setValue(4) # Creates the four default wheel rows
 
     def UpdateWheelRows(self, count):
@@ -590,13 +520,6 @@ class CarRiggerWidget(QMayaWidget):
             self.rigger.BuildCarRig()
         except CarRiggerException as e:
             QMessageBox.critical(self, "Failed to build the car rig", f"{e}")
-
-    def BakeBtnClicked(self):
-        self.rigger.prefix = self.prefixLineEdit.text()
-        try:
-            self.rigger.BakeWheelRoll()
-        except CarRiggerException as e:
-            QMessageBox.critical(self, "Failed to bake the wheel roll", f"{e}")
 
     def GetWidgetHash(self):
         return "c7a24e91f05b3d68a1e9c4b27f6d0538e2b19a4c7d6f3e0582b1a9c4e7d2f6b3"
