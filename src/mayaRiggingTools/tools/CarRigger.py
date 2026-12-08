@@ -1,5 +1,7 @@
 #Send To Maya: alt-shift-m
-# Car Rigger - Phase 1 (core rig): master control, body suspension, wheel spin and auto roll, locator-driven steering.
+# Car Rigger
+#   Phase 1 (core rig): master control, body suspension, wheel spin and auto roll, locator-driven steering.
+#   Phase 2 (optional parts): interior steering wheel, side mirror controls, brake meshes and brake controls.
 #
 # ASSUMED CAR ORIENTATION (prepare the model like this before building):
 #   * Y is up and the car's nose points down +Z. That makes +X the car's left side.
@@ -10,6 +12,11 @@
 #   * Each wheel's pivot must sit at the center of its hub (Modify > Center Pivot usually does this).
 #     The wheel joint, steer group and spin group are all placed on that pivot.
 #   * The body's pivot does not matter: the body joint is placed at the center of the body's bounding box.
+#   * Phase 2 parts must NOT be inside the body or wheel groups in the Outliner (the rig moves them itself).
+#   * Interior steering wheel: pivot at the center of the wheel (Center Pivot). If the steering column is tilted,
+#     enter the tilt in the UI (degrees the top of the wheel leans forward, toward the windshield).
+#   * Side mirrors: pivot on the hinge where the mirror meets the door (press D or Insert to move the pivot).
+#   * Brake meshes (calipers): the pivot does not matter. They turn with their wheel's steering but don't spin.
 import mayaRiggingTools.core.mayaWidget # Imports mayaWidget module from the mayaRiggingTools
 import mayaRiggingTools.core.mayaUtlities # Imports mayaUtilities module
 
@@ -36,6 +43,9 @@ MASTER_COLOR = (1.0, 1.0, 0.0) # yellow
 BODY_COLOR = (0.0, 0.6, 1.0)   # blue
 WHEEL_COLOR = (1.0, 0.4, 0.0)  # orange
 STEER_COLOR = (0.0, 1.0, 0.3)  # green
+MIRROR_COLOR = (0.7, 0.3, 1.0) # purple
+
+DEFAULT_STEERING_WHEEL_MULTIPLIER = 8 # The interior steering wheel turns 8x farther than the road wheels
 
 
 class CarRiggerException(Exception):
@@ -44,10 +54,11 @@ class CarRiggerException(Exception):
 
 class WheelInfo:
     # Stores everything the rigger needs to know about one wheel row in the UI
-    def __init__(self, label, geo, steers):
-        self.label = label   # Readable label, e.g. "Front Left"
-        self.geo = geo       # Wheel mesh or group
-        self.steers = steers # True if this wheel turns with the steering locator
+    def __init__(self, label, geo, steers, brakeGeo=""):
+        self.label = label       # Readable label, e.g. "Front Left"
+        self.geo = geo           # Wheel mesh or group
+        self.steers = steers     # True if this wheel turns with the steering locator
+        self.brakeGeo = brakeGeo # Optional brake/caliper mesh (Phase 2). Empty string = none
         self.hubPos = None   # World position of the wheel's pivot (filled in by validation)
         self.radius = None   # Half the wheel's height (filled in by validation)
         self.boundingBox = None
@@ -106,7 +117,30 @@ class CarRigger:
         self.wheels = [] # list of WheelInfo
         self.controllerScale = 1.0 # Multiplies the automatic controller sizes
 
+        # Phase 2 optional parts. Empty string = not supplied.
+        self.steeringWheelGeo = ""
+        self.steeringColumnTilt = 0.0 # Degrees the top of the steering wheel leans forward, toward the windshield
+        self.leftMirrorGeo = ""
+        self.rightMirrorGeo = ""
+
     # ---------------------------------------------------------------- validation
+    def CheckGeo(self, geo, owner, assignedGeo):
+        # Checks that geo still exists and isn't already used by another input, then returns its full path.
+        # assignedGeo maps the full path of every geometry checked so far -> what it is assigned to.
+        if not mc.objExists(geo):
+            raise CarRiggerException(f"{geo} ({owner}) no longer exists in the scene")
+        fullPath = mc.ls(geo, long=True)[0] # Full path, so two objects with the same short name can't be confused
+
+        for otherGeo, otherOwner in assignedGeo.items():
+            if fullPath == otherGeo:
+                raise CarRiggerException(f"{fullPath} is assigned to both {otherOwner} and {owner}")
+            # A part inside another part's group would be moved twice by the rig
+            if fullPath.startswith(otherGeo + "|") or otherGeo.startswith(fullPath + "|"):
+                raise CarRiggerException(f"{owner} and {otherOwner} are inside each other's hierarchy. "
+                                         "Move one of them out of the other's group in the Outliner first")
+        assignedGeo[fullPath] = owner
+        return fullPath
+
     def ValidateInputs(self):
         if not self.prefix:
             raise CarRiggerException("Please enter a car name / rig prefix")
@@ -115,14 +149,11 @@ class CarRigger:
 
         if not self.bodyGeo:
             raise CarRiggerException("Please load the car body mesh or group")
-        if not mc.objExists(self.bodyGeo):
-            raise CarRiggerException(f"The body {self.bodyGeo} no longer exists in the scene")
-        self.bodyGeo = mc.ls(self.bodyGeo, long=True)[0] # Full path, so two objects with the same short name can't be confused
-
         if not self.wheels:
             raise CarRiggerException("Please add at least one wheel")
 
-        assignedGeo = {self.bodyGeo: "the body"} # full path -> what it is assigned to
+        assignedGeo = {} # full path -> what it is assigned to
+        self.bodyGeo = self.CheckGeo(self.bodyGeo, "the body", assignedGeo)
         usedNameParts = set()
         for rowNumber, wheel in enumerate(self.wheels, start=1):
             rowName = f"wheel row {rowNumber}"
@@ -135,23 +166,24 @@ class CarRigger:
 
             if not wheel.geo:
                 raise CarRiggerException(f"{rowName} ({wheel.label}) has no wheel geometry loaded")
-            if not mc.objExists(wheel.geo):
-                raise CarRiggerException(f"{wheel.geo} ({wheel.label}) no longer exists in the scene")
-            wheel.geo = mc.ls(wheel.geo, long=True)[0]
-
-            for otherGeo, owner in assignedGeo.items():
-                if wheel.geo == otherGeo:
-                    raise CarRiggerException(f"{wheel.geo} is assigned to both {owner} and wheel '{wheel.label}'")
-                # A wheel inside the body group (or the other way round) would be moved twice by the rig
-                if wheel.geo.startswith(otherGeo + "|") or otherGeo.startswith(wheel.geo + "|"):
-                    raise CarRiggerException(f"Wheel '{wheel.label}' and {owner} are inside each other's hierarchy. "
-                                             "Move the wheels out of the body group in the Outliner first")
-            assignedGeo[wheel.geo] = f"wheel '{wheel.label}'"
+            wheel.geo = self.CheckGeo(wheel.geo, f"wheel '{wheel.label}'", assignedGeo)
+            if wheel.brakeGeo:
+                wheel.brakeGeo = self.CheckGeo(wheel.brakeGeo, f"the brake of wheel '{wheel.label}'", assignedGeo)
 
             self.MeasureWheel(wheel)
 
         if not any(wheel.steers for wheel in self.wheels):
+            if self.steeringWheelGeo:
+                raise CarRiggerException("The interior steering wheel needs at least one road wheel marked as steers")
             print("Warning: no wheel is marked as steering, so the steering locator will not be created")
+
+        # Phase 2 optional parts
+        if self.steeringWheelGeo:
+            self.steeringWheelGeo = self.CheckGeo(self.steeringWheelGeo, "the steering wheel", assignedGeo)
+        if self.leftMirrorGeo:
+            self.leftMirrorGeo = self.CheckGeo(self.leftMirrorGeo, "the left mirror", assignedGeo)
+        if self.rightMirrorGeo:
+            self.rightMirrorGeo = self.CheckGeo(self.rightMirrorGeo, "the right mirror", assignedGeo)
 
     def MeasureWheel(self, wheel):
         wheel.hubPos = mc.xform(wheel.geo, q=True, ws=True, rp=True) # The mesh pivot is the hub
@@ -208,6 +240,8 @@ class CarRigger:
         masterPos = (bodyCenter[0], groundY, bodyCenter[2])
         CreateOffsetGroup(masterCtrl, masterPos, rigGrp)
         mc.addAttr(masterCtrl, ln="wheelSpin", nn="Wheel Spin", at="double", dv=0, k=True) # Degrees, added on top of the auto roll
+        # 0 = rolling freely, 1 = every wheel holds its current angle (see BuildWheelSpinExpression)
+        mc.addAttr(masterCtrl, ln="brakeAll", nn="Brake All", at="double", min=0, max=1, dv=0, k=True)
         LockAndHide(masterCtrl, ["sx", "sy", "sz", "v"])
         StyleController(masterCtrl, MASTER_COLOR)
 
@@ -231,10 +265,12 @@ class CarRigger:
         bodyJnt = CreateJoint(f"{p}_body_jnt", bodyCenter, rootJnt)
         mc.parentConstraint(bodyCtrl, bodyJnt, mo=True)
 
+        # Every (geometry, joint) pair is collected here and parented at the end of the build
+        attachments = [(self.bodyGeo, bodyJnt)]
+
         # 3. Wheels. Hierarchy per wheel (outside the body control, so the wheels stay on the road):
         #   <wheel>_wheel_ctrl_grp > <wheel>_wheel_ctrl > [<wheel>_steer_grp >] <wheel>_spin_grp
         steerGrps = []
-        wheelJnts = []
         for wheel in self.wheels:
             wheelName = f"{p}_{wheel.GetNamePart()}"
 
@@ -245,6 +281,8 @@ class CarRigger:
             # Radius measured from the wheel's bounding box, in scene units. Editable in the Channel Box if it's off.
             mc.addAttr(wheelCtrl, ln="wheelRadius", nn="Wheel Radius", at="double", min=0.001, dv=wheel.radius)
             mc.setAttr(f"{wheelCtrl}.wheelRadius", channelBox=True)
+            # 0 = rolling freely, 1 = this wheel holds its current angle (see BuildWheelSpinExpression)
+            mc.addAttr(wheelCtrl, ln="brake", nn="Brake", at="double", min=0, max=1, dv=0, k=True)
             LockAndHide(wheelCtrl, ["rx", "ry", "rz", "sx", "sy", "sz", "v"]) # Translate is left free for bumps
             StyleController(wheelCtrl, WHEEL_COLOR)
 
@@ -255,28 +293,37 @@ class CarRigger:
                 spinParent = steerGrp # Spin under steer, so the wheel can roll while it is turned
 
             spinGrp = mc.group(empty=True, n=f"{wheelName}_spin_grp", p=spinParent)
-            # Auto roll: the roll distance is how far the car has driven along its own forward direction
-            # (see BuildWheelRollTracker). One circumference (2 * pi * radius) = 360 degrees.
-            # Every spin group starts with zero rotation, so +rotateX rolls the top of the wheel forward (+Z)
-            # on both sides of the car, and a negative distance rolls it backward.
-            mc.expression(n=f"{wheelName}_spin_expr", s=(
-                f"float $autoRoll = {rollData}.liveRoll / (2 * 3.14159265 * {wheelCtrl}.wheelRadius) * 360;\n"
-                f"{spinGrp}.rotateX = $autoRoll + {masterCtrl}.wheelSpin + {wheelCtrl}.spinOffset;"))
+            self.BuildWheelSpinExpression(wheel, spinGrp, wheelCtrl, masterCtrl, rollData)
 
             wheelJnt = CreateJoint(f"{wheelName}_wheel_jnt", wheel.hubPos, rootJnt)
             mc.parentConstraint(spinGrp, wheelJnt, mo=True)
-            wheelJnts.append(wheelJnt)
+            attachments.append((wheel.geo, wheelJnt))
+
+            # Phase 2 brake mesh: follows the steer group (or the wheel control on non-steering wheels),
+            # which is the spin group's parent, so it steers and bounces with the wheel but never spins.
+            if wheel.brakeGeo:
+                brakeJnt = CreateJoint(f"{wheelName}_brake_jnt", wheel.hubPos, rootJnt)
+                mc.parentConstraint(spinParent, brakeJnt, mo=True)
+                attachments.append((wheel.brakeGeo, brakeJnt))
 
         # 4. Locator-driven steering
+        steerRef = steerLoc = None
         if steerGrps:
             steerWheels = [wheel for wheel in self.wheels if wheel.steers]
             locatorZ = carFront + carLength * 0.5 # Half a car length in front of the bumper
-            self.BuildSteering(steerWheels, steerGrps, masterCtrl, locatorZ, carSize)
+            steerRef, steerLoc = self.BuildSteering(steerWheels, steerGrps, masterCtrl, locatorZ, carSize)
+
+        # 5. Phase 2 optional parts that ride on the body
+        if self.steeringWheelGeo:
+            attachments.append(self.BuildSteeringWheel(bodyCtrl, bodyJnt, steerRef, steerLoc))
+        if self.leftMirrorGeo:
+            attachments.append(self.BuildMirror("L", self.leftMirrorGeo, bodyCtrl, bodyJnt))
+        if self.rightMirrorGeo:
+            attachments.append(self.BuildMirror("R", self.rightMirrorGeo, bodyCtrl, bodyJnt))
 
         # Attach the geometry to the joints. mc.parent keeps the geometry where it is in world space.
-        mc.parent(self.bodyGeo, bodyJnt)
-        for wheel, wheelJnt in zip(self.wheels, wheelJnts):
-            mc.parent(wheel.geo, wheelJnt)
+        for geo, jnt in attachments:
+            mc.parent(geo, jnt)
 
         mc.select(masterCtrl)
         print(f"Car rig built: {rigGrp}")
@@ -363,6 +410,39 @@ class CarRigger:
             f"{rollData}.liveRoll = {g}_distance;"))
         return rollData
 
+    def BuildWheelSpinExpression(self, wheel, spinGrp, wheelCtrl, masterCtrl, rollData):
+        # The "drive" angle is what the wheel would show with no brake:
+        #   auto roll (roll distance / circumference * 360) + master Wheel Spin + this wheel's Spin Offset.
+        # Every spin group starts with zero rotation, so +rotateX rolls the top of the wheel forward (+Z)
+        # on both sides of the car, and a negative distance rolls it backward.
+        #
+        # BRAKE: we can't just multiply the angle by (1 - brake), because the brake would snap the wheel back to 0.
+        # Instead the wheel keeps its own angle and only adds the CHANGE in the drive angle since the last
+        # evaluation, scaled by (1 - brake). Brake 0 = follows the drive exactly, 1 = holds its current angle,
+        # 0.5 = rolls at half speed (skidding). Releasing the brake continues from the held angle, no jump.
+        # Like the roll odometer, the held angle lives in MEL globals named after the prefix and wheel.
+        # Jumping back to the first frame of the timeline clears the brake history (angle = drive again).
+        g = f"$carRigWheel_{self.prefix}_{wheel.GetNamePart()}"
+        mel.eval(f"global int {g}_hasPrev; {g}_hasPrev = 0;")
+        mc.expression(n=f"{self.prefix}_{wheel.GetNamePart()}_spin_expr", s=(
+            f"global int {g}_hasPrev;\n"
+            f"global float {g}_prevDrive;\n"
+            f"global float {g}_prevFrame;\n"
+            f"global float {g}_angle;\n"
+            f"float $drive = {rollData}.liveRoll / (2 * 3.14159265 * {wheelCtrl}.wheelRadius) * 360"
+            f" + {masterCtrl}.wheelSpin + {wheelCtrl}.spinOffset;\n"
+            f"float $brake = clamp(0, 1, max({masterCtrl}.brakeAll, {wheelCtrl}.brake));\n"
+            f"float $startFrame = `playbackOptions -q -min`;\n"
+            f"int $backToStart = (frame != {g}_prevFrame && frame <= $startFrame);\n"
+            f"if (!{g}_hasPrev || $backToStart)\n"
+            f"    {g}_angle = $drive;\n"
+            f"else\n"
+            f"    {g}_angle += ($drive - {g}_prevDrive) * (1 - $brake);\n"
+            f"{g}_hasPrev = 1;\n"
+            f"{g}_prevDrive = $drive;\n"
+            f"{g}_prevFrame = frame;\n"
+            f"{spinGrp}.rotateX = {g}_angle;"))
+
     def BuildSteering(self, steerWheels, steerGrps, masterCtrl, locatorZ, carSize):
         p = self.prefix
         steeringGrp = mc.group(empty=True, n=f"{p}_steering_grp", p=masterCtrl) # Follows the master
@@ -396,8 +476,86 @@ class CarRigger:
         for steerGrp in steerGrps:
             mc.expression(s=f"{steerGrp}.rotateY = {steerRef}.steerAngle;", n=f"{steerGrp}_expr")
 
+        return steerRef, steerLoc
+
+    def BuildSteeringWheel(self, bodyCtrl, bodyJnt, steerRef, steerLoc):
+        # Interior steering wheel. Hierarchy (rides on the body, so it lifts and tilts with it):
+        #   <p>_steeringWheel_grp (at the wheel's pivot, tilted to match the column) > <p>_steeringWheel_spin_grp
+        p = self.prefix
+        pivot = mc.xform(self.steeringWheelGeo, q=True, ws=True, rp=True)
+
+        # Rotating the group around X leans the top of the wheel forward, so its local Z axis runs down the column
+        tiltGrp = mc.group(empty=True, n=f"{p}_steeringWheel_grp", p=bodyCtrl)
+        mc.xform(tiltGrp, ws=True, t=pivot)
+        mc.setAttr(f"{tiltGrp}.rotateX", self.steeringColumnTilt)
+        spinGrp = mc.group(empty=True, n=f"{p}_steeringWheel_spin_grp", p=tiltGrp)
+
+        # The multiplier lives on the steering locator, next to the control that steers the car
+        mc.addAttr(steerLoc, ln="steeringWheelMultiplier", nn="Steering Wheel Multiplier", at="double",
+                   dv=DEFAULT_STEERING_WHEEL_MULTIPLIER)
+        mc.setAttr(f"{steerLoc}.steeringWheelMultiplier", channelBox=True)
+
+        # Same steer angle as the road wheels, times the multiplier. Turning left (positive steer angle) turns the
+        # wheel counter-clockwise as seen from the driver's seat, which is a negative rotation around the column (+Z).
+        mc.expression(n=f"{p}_steeringWheel_expr", s=(
+            f"{spinGrp}.rotateZ = -{steerRef}.steerAngle * {steerLoc}.steeringWheelMultiplier;"))
+
+        steeringWheelJnt = CreateJoint(f"{p}_steeringWheel_jnt", pivot, bodyJnt)
+        mc.parentConstraint(spinGrp, steeringWheelJnt, mo=True)
+        return self.steeringWheelGeo, steeringWheelJnt
+
+    def BuildMirror(self, side, geo, bodyCtrl, bodyJnt):
+        # One rotate-only control per side mirror, at the mirror's pivot (its hinge), parented to the body control
+        p = self.prefix
+        pivot = mc.xform(geo, q=True, ws=True, rp=True)
+        bb = mc.exactWorldBoundingBox(geo)
+        radius = max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]) * 0.6 * self.controllerScale
+
+        mirrorCtrl = mc.circle(n=f"{p}_{side}_mirror_ctrl", r=radius, nr=(0, 1, 0), ch=False)[0]
+        CreateOffsetGroup(mirrorCtrl, pivot, bodyCtrl)
+        LockAndHide(mirrorCtrl, ["tx", "ty", "tz", "sx", "sy", "sz", "v"]) # Fold = rotateY, tilt = rotateX / rotateZ
+        StyleController(mirrorCtrl, MIRROR_COLOR)
+
+        mirrorJnt = CreateJoint(f"{p}_{side}_mirror_jnt", pivot, bodyJnt)
+        mc.parentConstraint(mirrorCtrl, mirrorJnt, mo=True)
+        return geo, mirrorJnt
+
+class GeoField(QWidget):
+    # A read-only name box with a <<< button that loads the selected mesh or group.
+    # Optional inputs also get an x button that clears the box.
+    def __init__(self, placeholder, optional=False):
+        super().__init__()
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(layout)
+
+        self.lineEdit = QLineEdit()
+        self.lineEdit.setReadOnly(True)
+        self.lineEdit.setPlaceholderText(placeholder)
+        layout.addWidget(self.lineEdit)
+
+        loadBtn = QPushButton("<<<")
+        loadBtn.clicked.connect(self.LoadBtnClicked)
+        layout.addWidget(loadBtn)
+
+        if optional:
+            clearBtn = QPushButton("x")
+            clearBtn.setFixedWidth(24)
+            clearBtn.clicked.connect(self.lineEdit.clear)
+            layout.addWidget(clearBtn)
+
+    def LoadBtnClicked(self):
+        try:
+            self.lineEdit.setText(CollectSelectedGeo())
+        except CarRiggerException as e:
+            QMessageBox.critical(self, "Failed to load the geometry", f"{e}")
+
+    def GetGeo(self):
+        return self.lineEdit.text()
+
+
 class WheelRowWidget(QWidget):
-    # One row in the UI: label, wheel geometry, load button, steers checkbox
+    # One row in the UI: label, wheel geometry, optional brake geometry, steers checkbox
     def __init__(self, rowIndex):
         super().__init__()
         layout = QHBoxLayout()
@@ -410,26 +568,20 @@ class WheelRowWidget(QWidget):
         self.labelLineEdit.setValidator(QRegularExpressionValidator("[a-zA-Z0-9 _]+"))
         layout.addWidget(self.labelLineEdit)
 
-        self.geoLineEdit = QLineEdit()
-        self.geoLineEdit.setReadOnly(True)
-        self.geoLineEdit.setPlaceholderText("select the wheel, then click <<<")
-        layout.addWidget(self.geoLineEdit)
-        loadGeoBtn = QPushButton("<<<")
-        loadGeoBtn.clicked.connect(self.LoadGeoBtnClicked)
-        layout.addWidget(loadGeoBtn)
+        self.wheelField = GeoField("select the wheel, then click <<<")
+        layout.addWidget(self.wheelField)
+
+        layout.addWidget(QLabel("brake:"))
+        self.brakeField = GeoField("optional brake mesh", optional=True)
+        layout.addWidget(self.brakeField)
 
         self.steersCheckBox = QCheckBox("steers")
         self.steersCheckBox.setChecked(defaultLabel.startswith("Front"))
         layout.addWidget(self.steersCheckBox)
 
-    def LoadGeoBtnClicked(self):
-        try:
-            self.geoLineEdit.setText(CollectSelectedGeo())
-        except CarRiggerException as e:
-            QMessageBox.critical(self, "Failed to load the wheel", f"{e}")
-
     def GetWheelInfo(self):
-        return WheelInfo(self.labelLineEdit.text().strip(), self.geoLineEdit.text(), self.steersCheckBox.isChecked())
+        return WheelInfo(self.labelLineEdit.text().strip(), self.wheelField.GetGeo(), self.steersCheckBox.isChecked(),
+                         self.brakeField.GetGeo())
 
 
 class CarRiggerWidget(QMayaWidget):
@@ -457,13 +609,8 @@ class CarRiggerWidget(QMayaWidget):
         bodyLayout = QHBoxLayout()
         masterLayout.addLayout(bodyLayout)
         bodyLayout.addWidget(QLabel("body: "))
-        self.bodyLineEdit = QLineEdit()
-        self.bodyLineEdit.setReadOnly(True)
-        self.bodyLineEdit.setPlaceholderText("select the body mesh or group, then click <<<")
-        bodyLayout.addWidget(self.bodyLineEdit)
-        loadBodyBtn = QPushButton("<<<")
-        loadBodyBtn.clicked.connect(self.LoadBodyBtnClicked)
-        bodyLayout.addWidget(loadBodyBtn)
+        self.bodyField = GeoField("select the body mesh or group, then click <<<")
+        bodyLayout.addWidget(self.bodyField)
 
         wheelCountLayout = QHBoxLayout()
         masterLayout.addLayout(wheelCountLayout)
@@ -477,6 +624,37 @@ class CarRiggerWidget(QMayaWidget):
         masterLayout.addWidget(wheelsGroupBox)
         self.wheelRowsLayout = QVBoxLayout()
         wheelsGroupBox.setLayout(self.wheelRowsLayout)
+
+        # Phase 2 optional parts. Leave a box empty to skip that part.
+        optionalGroupBox = QGroupBox("Optional Parts")
+        masterLayout.addWidget(optionalGroupBox)
+        optionalLayout = QVBoxLayout()
+        optionalGroupBox.setLayout(optionalLayout)
+
+        steeringWheelLayout = QHBoxLayout()
+        optionalLayout.addLayout(steeringWheelLayout)
+        steeringWheelLayout.addWidget(QLabel("steering wheel: "))
+        self.steeringWheelField = GeoField("optional interior steering wheel", optional=True)
+        steeringWheelLayout.addWidget(self.steeringWheelField)
+        steeringWheelLayout.addWidget(QLabel("column tilt: "))
+        self.columnTiltSpinBox = QDoubleSpinBox()
+        self.columnTiltSpinBox.setRange(-90, 90)
+        self.columnTiltSpinBox.setSuffix(" deg")
+        self.columnTiltSpinBox.setToolTip("Degrees the top of the steering wheel leans forward, toward the windshield.\n"
+                                          "0 = the wheel stands straight up. Many cars are around 20.")
+        steeringWheelLayout.addWidget(self.columnTiltSpinBox)
+
+        leftMirrorLayout = QHBoxLayout()
+        optionalLayout.addLayout(leftMirrorLayout)
+        leftMirrorLayout.addWidget(QLabel("left mirror (+X): "))
+        self.leftMirrorField = GeoField("optional, pivot on the hinge", optional=True)
+        leftMirrorLayout.addWidget(self.leftMirrorField)
+
+        rightMirrorLayout = QHBoxLayout()
+        optionalLayout.addLayout(rightMirrorLayout)
+        rightMirrorLayout.addWidget(QLabel("right mirror (-X): "))
+        self.rightMirrorField = GeoField("optional, pivot on the hinge", optional=True)
+        rightMirrorLayout.addWidget(self.rightMirrorField)
 
         ctrlScaleLayout = QHBoxLayout()
         masterLayout.addLayout(ctrlScaleLayout)
@@ -505,17 +683,15 @@ class CarRiggerWidget(QMayaWidget):
             row.deleteLater()
         self.adjustSize()
 
-    def LoadBodyBtnClicked(self):
-        try:
-            self.bodyLineEdit.setText(CollectSelectedGeo())
-        except CarRiggerException as e:
-            QMessageBox.critical(self, "Failed to load the body", f"{e}")
-
     def BuildBtnClicked(self):
         self.rigger.prefix = self.prefixLineEdit.text()
-        self.rigger.bodyGeo = self.bodyLineEdit.text()
+        self.rigger.bodyGeo = self.bodyField.GetGeo()
         self.rigger.wheels = [row.GetWheelInfo() for row in self.wheelRows]
         self.rigger.controllerScale = self.ctrlScaleSpinBox.value()
+        self.rigger.steeringWheelGeo = self.steeringWheelField.GetGeo()
+        self.rigger.steeringColumnTilt = self.columnTiltSpinBox.value()
+        self.rigger.leftMirrorGeo = self.leftMirrorField.GetGeo()
+        self.rigger.rightMirrorGeo = self.rightMirrorField.GetGeo()
         try:
             self.rigger.BuildCarRig()
         except CarRiggerException as e:

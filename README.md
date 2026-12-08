@@ -61,21 +61,26 @@ This is the rigging tools to help sped up rigging in Maya
   - Stores the name base and selected joints, validates the joint chain, and builds th FK/IK controls, constraints, expressions, and rig group
 #### LimbRiggerWidget
   - Inherits from **QMayaWidget**, builds the tool window, and connects its buttons and text fields to a **LimbRigger** instance. Displays selection errors in a message box
-## Car Rigger (Phase 1)
+## Car Rigger
 
 ### Preparing the model
 - The car faces **+Z** with **Y up** (+X is the car's left side)
 - Each wheel's pivot sits at its hub center (**Modify > Center Pivot**)
 - The wheels must not be inside the body group in the Outliner
 - The body's pivot does not matter. The body joint goes at the center of the body's bounding box
+- Optional parts (steering wheel, mirrors, brakes) must not be inside the body or wheel groups either
+- **Steering wheel:** pivot at its center (**Center Pivot**). If the column is tilted, enter the tilt in **column tilt** (degrees the top of the wheel leans forward toward the windshield)
+- **Side mirrors:** pivot on the hinge where the mirror meets the door (press **D** or **Insert** to move the pivot)
+- **Brake meshes:** the pivot does not matter
 
 ### How to use Plugin
 1. Click the **Car Rigger** shelf button
 2. Enter a **car name / prefix** (EX: ColeSpeedster)
 3. Select the body mesh or group, then click **<<<** next to **body**
 4. Set the **number of wheels**. Each wheel gets a row with a label, a **<<<** button and a **steers** checkbox
-5. Load each wheel with its **<<<** button
-6. Click **Build Car Rig**. The whole build is one undo step
+5. Load each wheel with its **<<<** button. Optionally load a brake mesh in the row's **brake** box
+6. Optionally load the **steering wheel**, **left mirror** and **right mirror** under **Optional Parts**. The **x** button clears an optional box
+7. Click **Build Car Rig**. The whole build is one undo step
 
 ### Wheel roll
 - The wheels roll live while you drag or rotate the master in the viewport, or while keyed motion plays. It works like an odometer, adding up each step since the last update. Jumping between frames or scrubbing backward through a curve can therefore leave the wheels at a slightly different angle than playing from the start
@@ -83,9 +88,19 @@ This is the rigging tools to help sped up rigging in Maya
 ### Controls
 - **master_ctrl** (yellow circle with an arrow): moves and rotates the whole car. The wheels roll from how far the master moves along the car's own forward arrow, in any heading. One tire circumference gives one full revolution, and backing up rolls the other way. Sliding sideways or turning in place adds no roll
   - **Wheel Spin**: extra spin in degrees, added on top of the automatic roll
+  - **Brake All**: brakes every wheel (see Brakes below)
 - **body_ctrl** (blue four-arrow curve above the roof): the body suspension. **Translate Y** lifts the body, **Rotate X** pitches it forward or backward, and **Rotate Z** rolls it side to side. Its pivot is at the center of the body, and the wheels stay on the road
-- **wheel_ctrl** (orange circles): translate a single wheel. **Spin Offset** adds extra spin to that wheel only. **Wheel Radius** comes from the wheel's bounding box and drives the automatic roll. Edit it in the Channel Box if a wheel rolls too fast or too slow
+- **wheel_ctrl** (orange circles): translate a single wheel. **Spin Offset** adds extra spin to that wheel only. **Wheel Radius** comes from the wheel's bounding box and drives the automatic roll. Edit it in the Channel Box if a wheel rolls too fast or too slow. **Brake** brakes that wheel only
 - **steer_loc** (green locator in front of the car): slide it along X to steer. Centered is straight ahead
+  - **Steering Wheel Multiplier** (Channel Box, default 8): how many times farther the interior steering wheel turns than the road wheels
+- **L_mirror_ctrl / R_mirror_ctrl** (purple circles at the hinges): rotate to fold or adjust each mirror. They ride on the body
+
+### Brakes
+- **Brake** (on each wheel_ctrl) and **Brake All** (on the master) go from 0 to 1. The wheel uses whichever is higher
+- 0 rolls freely, 1 holds the wheel at the angle it had when the brake came on, and 0.5 rolls at half speed
+- Engaging the brake never snaps the wheel back to 0, and releasing it continues from the held angle. The wheel only adds the *change* in roll + Wheel Spin + Spin Offset, scaled by (1 - brake)
+- Key the brake with stepped tangents to engage it on an exact frame. Jumping back to the timeline's first frame clears the brake history
+- Like the roll, this is evaluated step by step, so play or scrub forward from the start for consistent results
 
 ### Outliner hierarchy
 ```
@@ -96,7 +111,10 @@ This is the rigging tools to help sped up rigging in Maya
       <prefix>_skeleton_grp
         <prefix>_root_jnt
           <prefix>_body_jnt            (body geometry, follows body_ctrl)
+            <prefix>_steeringWheel_jnt (optional, follows steeringWheel_spin_grp)
+            <prefix>_L_mirror_jnt      (optional, follows L_mirror_ctrl, same for R)
           <prefix>_<Label>_wheel_jnt   (wheel geometry, follows its spin_grp)
+          <prefix>_<Label>_brake_jnt   (optional brake geometry, follows steer_grp or wheel_ctrl, no spin)
       <prefix>_wheel_ctrls_grp
         <prefix>_<Label>_wheel_ctrl_grp
           <prefix>_<Label>_wheel_ctrl
@@ -104,6 +122,10 @@ This is the rigging tools to help sped up rigging in Maya
               <prefix>_<Label>_spin_grp
       <prefix>_body_ctrl_grp
         <prefix>_body_ctrl
+          <prefix>_steeringWheel_grp          (optional, tilted to the column)
+            <prefix>_steeringWheel_spin_grp
+          <prefix>_L_mirror_ctrl_grp          (optional, same for R)
+            <prefix>_L_mirror_ctrl
       <prefix>_steering_grp
         <prefix>_steer_ref             (hidden, front axle center, holds Steer Angle)
         <prefix>_steer_loc_grp
@@ -114,15 +136,20 @@ This is the rigging tools to help sped up rigging in Maya
 #### CarRiggerException
   - Reports invalid inputs (missing geometry, a wheel used twice, bad pivots)
 #### WheelInfo
-  - Stores one wheel row: its label, geometry, whether it steers, and its measured hub position and radius
+  - Stores one wheel row: its label, geometry, optional brake geometry, whether it steers, and its measured hub position and radius
 #### CarRigger
-  - **ValidateInputs / MeasureWheel**: check the inputs before any node is created
+  - **ValidateInputs / CheckGeo / MeasureWheel**: check the inputs before any node is created. CheckGeo rejects geometry used twice or nested inside another input
   - **BuildRig**: builds the master control, body control and joints, the wheel control/steer/spin groups and joints, then parents the geometry to the joints
   - **BuildWheelRollTracker**: builds the vectorProduct nodes that read the master's world position and forward direction, plus the live roll expression
   - **CreateFourArrowCurve**: the body suspension control's shape
+  - **BuildWheelSpinExpression**: one expression per wheel that combines auto roll, Wheel Spin and Spin Offset, and holds the angle while braking
   - **BuildSteering**: builds the steering reference and locator, plus the expressions that turn the locator's offset into one steer angle
+  - **BuildSteeringWheel**: the interior steering wheel's tilt and spin groups, driven by the steer angle times the multiplier
+  - **BuildMirror**: one rotate-only control and joint per side mirror, parented to the body control
+#### GeoField
+  - A name box with a **<<<** load button (and an **x** clear button for optional inputs)
 #### WheelRowWidget
-  - One UI row per wheel
+  - One UI row per wheel: label, wheel, optional brake, steers
 #### CarRiggerWidget
   - Inherits from **QMayaWidget**, builds the tool window and adds or removes wheel rows when the wheel count changes
 
