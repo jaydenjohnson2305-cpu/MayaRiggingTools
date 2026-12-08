@@ -31,7 +31,7 @@ This is the rigging tools to help sped up rigging in Maya
 ## Car Rigger
 
 ### Test scene
-- Open **scenes/TESTCars_Scene.mb** (Maya 2027, Arnold) for ready-to-rig test vehicles: a sports car, an army truck and a motorcycle
+- Open **scenes/TESTCars_Scene.mb** (Maya 2027, Arnold) for ready-to-rig test vehicles: a sports car, an army truck and a Cole Speedster
 - Scene units are feet. The textures are not included, so the models show without textures
 
 ### Preparing the model
@@ -39,7 +39,7 @@ This is the rigging tools to help sped up rigging in Maya
 - Each wheel's pivot sits at its hub center (**Modify > Center Pivot**)
 - The wheels must not be inside the body group in the Outliner
 - The body's pivot does not matter. The body joint goes at the center of the body's bounding box
-- Optional parts (steering wheel, mirrors) must not be inside the body or wheel groups either
+- Optional parts (steering wheel, mirrors) must not be inside the body group either
 - **Steering wheel:** no pivot prep needed. The rig measures the wheel's spin axis (however much the column is tilted) and the center of its rim from the mesh. Load only the wheel itself, not the column or dashboard
 - **Side mirrors:** pivot on the hinge where the mirror meets the door (press **D** or **Insert** to move the pivot)
 - **Lights:** any lights, glow meshes or groups. They may stay inside the body group (they then drive with the car). The rig only toggles their visibility, so lights outside the body won't follow the car. Their visibility must not be locked, keyed or connected
