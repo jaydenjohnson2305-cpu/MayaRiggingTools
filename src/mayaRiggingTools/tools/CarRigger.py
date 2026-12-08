@@ -1,7 +1,7 @@
 #Send To Maya: alt-shift-m
 # Car Rigger
 #   Phase 1 (core rig): master control, body suspension, wheel spin and auto roll, locator-driven steering.
-#   Phase 2 (optional parts): interior steering wheel, side mirror controls, brake meshes and brake controls.
+#   Phase 2 (optional parts): interior steering wheel, side mirror controls, brake controls, Lights On toggle.
 #
 # ASSUMED CAR ORIENTATION (prepare the model like this before building):
 #   * Y is up and the car's nose points down +Z. That makes +X the car's left side.
@@ -16,7 +16,8 @@
 #   * Interior steering wheel: pivot at the center of the wheel (Center Pivot). If the steering column is tilted,
 #     enter the tilt in the UI (degrees the top of the wheel leans forward, toward the windshield).
 #   * Side mirrors: pivot on the hinge where the mirror meets the door (press D or Insert to move the pivot).
-#   * Brake meshes (calipers): the pivot does not matter. They turn with their wheel's steering but don't spin.
+#   * Lights: any lights, glow meshes or groups. The rig only connects their visibility to Lights On, it does not
+#     move them, so keep them inside the body group (or parent them there) if they should drive with the car.
 import mayaRiggingTools.core.mayaWidget # Imports mayaWidget module from the mayaRiggingTools
 import mayaRiggingTools.core.mayaUtlities # Imports mayaUtilities module
 
@@ -54,11 +55,10 @@ class CarRiggerException(Exception):
 
 class WheelInfo:
     # Stores everything the rigger needs to know about one wheel row in the UI
-    def __init__(self, label, geo, steers, brakeGeo=""):
-        self.label = label       # Readable label, e.g. "Front Left"
-        self.geo = geo           # Wheel mesh or group
-        self.steers = steers     # True if this wheel turns with the steering locator
-        self.brakeGeo = brakeGeo # Optional brake/caliper mesh (Phase 2). Empty string = none
+    def __init__(self, label, geo, steers):
+        self.label = label   # Readable label, e.g. "Front Left"
+        self.geo = geo       # Wheel mesh or group
+        self.steers = steers # True if this wheel turns with the steering locator
         self.hubPos = None   # World position of the wheel's pivot (filled in by validation)
         self.radius = None   # Half the wheel's height (filled in by validation)
         self.boundingBox = None
@@ -68,19 +68,35 @@ class WheelInfo:
         return "".join(word[0].upper() + word[1:] for word in re.findall(r"[A-Za-z0-9]+", self.label))
 
 
-def CollectSelectedGeo():
-    # Returns the one selected mesh or group. If a shape is selected, returns its transform instead.
-    selection = mc.ls(sl=True)
-    if len(selection) != 1:
-        raise CarRiggerException(f"{selection} is the wrong selection, please select exactly one mesh or group")
-
-    selected = selection[0]
+def GetTransform(selected):
+    # If a shape (mesh shape, light shape...) is selected, returns its transform instead
     if mc.objectType(selected) != "transform":
         parent = mc.listRelatives(selected, p=True)
         if not parent or mc.objectType(parent[0]) != "transform":
-            raise CarRiggerException(f"{selected} is not a mesh or group")
+            raise CarRiggerException(f"{selected} is not a mesh, light or group")
         selected = parent[0]
     return selected
+
+
+def CollectSelectedGeo():
+    # Returns the one selected mesh or group
+    selection = mc.ls(sl=True)
+    if len(selection) != 1:
+        raise CarRiggerException(f"{selection} is the wrong selection, please select exactly one mesh or group")
+    return GetTransform(selection[0])
+
+
+def CollectSelectedObjects():
+    # Returns every selected light, mesh or group (each one only once)
+    selection = mc.ls(sl=True)
+    if not selection:
+        raise CarRiggerException("Nothing is selected, please select one or more lights, meshes or groups")
+    objects = []
+    for selected in selection:
+        transform = GetTransform(selected)
+        if transform not in objects:
+            objects.append(transform)
+    return objects
 
 
 def LockAndHide(node, attrs):
@@ -122,6 +138,7 @@ class CarRigger:
         self.steeringColumnTilt = 0.0 # Degrees the top of the steering wheel leans forward, toward the windshield
         self.leftMirrorGeo = ""
         self.rightMirrorGeo = ""
+        self.lightObjects = [] # Lights / glow meshes / groups shown and hidden by Lights On. Empty = no toggle
 
     # ---------------------------------------------------------------- validation
     def CheckGeo(self, geo, owner, assignedGeo):
@@ -167,8 +184,6 @@ class CarRigger:
             if not wheel.geo:
                 raise CarRiggerException(f"{rowName} ({wheel.label}) has no wheel geometry loaded")
             wheel.geo = self.CheckGeo(wheel.geo, f"wheel '{wheel.label}'", assignedGeo)
-            if wheel.brakeGeo:
-                wheel.brakeGeo = self.CheckGeo(wheel.brakeGeo, f"the brake of wheel '{wheel.label}'", assignedGeo)
 
             self.MeasureWheel(wheel)
 
@@ -184,6 +199,33 @@ class CarRigger:
             self.leftMirrorGeo = self.CheckGeo(self.leftMirrorGeo, "the left mirror", assignedGeo)
         if self.rightMirrorGeo:
             self.rightMirrorGeo = self.CheckGeo(self.rightMirrorGeo, "the right mirror", assignedGeo)
+
+        self.ValidateLights(assignedGeo)
+
+    def ValidateLights(self, assignedGeo):
+        # Light objects may sit inside the body group (glow meshes usually do), so they are not checked
+        # against the other inputs like CheckGeo does. Lights On only drives their visibility.
+        lights = []
+        for obj in self.lightObjects:
+            if not mc.objExists(obj):
+                raise CarRiggerException(f"The light object {obj} no longer exists in the scene")
+            fullPath = mc.ls(obj, long=True)[0]
+            if fullPath in lights:
+                continue
+            if fullPath in assignedGeo:
+                raise CarRiggerException(f"{obj} is already assigned to {assignedGeo[fullPath]}, "
+                                         "so Lights On would hide it. Load the light or glow mesh itself instead")
+            # Lights On has to connect to the visibility, which can't happen if it is locked or already driven
+            if mc.getAttr(f"{fullPath}.visibility", lock=True):
+                raise CarRiggerException(f"The visibility of {obj} is locked. Unlock it in the Channel Box first")
+            if mc.listConnections(f"{fullPath}.visibility", s=True, d=False):
+                raise CarRiggerException(f"The visibility of {obj} is already keyed or connected. "
+                                         "Delete its visibility keys or connection first")
+            if not any(fullPath.startswith(geo + "|") for geo in assignedGeo):
+                print(f"Warning: {obj} is not inside the body or another rigged part, so it will not move with the car")
+            lights.append(fullPath)
+        # Store UUIDs: a light inside the body group gets a new full path when the body is parented to its joint
+        self.lightObjects = mc.ls(lights, uuid=True) if lights else []
 
     def MeasureWheel(self, wheel):
         wheel.hubPos = mc.xform(wheel.geo, q=True, ws=True, rp=True) # The mesh pivot is the hub
@@ -299,13 +341,6 @@ class CarRigger:
             mc.parentConstraint(spinGrp, wheelJnt, mo=True)
             attachments.append((wheel.geo, wheelJnt))
 
-            # Phase 2 brake mesh: follows the steer group (or the wheel control on non-steering wheels),
-            # which is the spin group's parent, so it steers and bounces with the wheel but never spins.
-            if wheel.brakeGeo:
-                brakeJnt = CreateJoint(f"{wheelName}_brake_jnt", wheel.hubPos, rootJnt)
-                mc.parentConstraint(spinParent, brakeJnt, mo=True)
-                attachments.append((wheel.brakeGeo, brakeJnt))
-
         # 4. Locator-driven steering
         steerRef = steerLoc = None
         if steerGrps:
@@ -324,6 +359,10 @@ class CarRigger:
         # Attach the geometry to the joints. mc.parent keeps the geometry where it is in world space.
         for geo, jnt in attachments:
             mc.parent(geo, jnt)
+
+        # 6. Lights On toggle, only when lights were assigned
+        if self.lightObjects:
+            self.BuildLightsToggle(masterCtrl)
 
         mc.select(masterCtrl)
         print(f"Car rig built: {rigGrp}")
@@ -520,6 +559,15 @@ class CarRigger:
         mc.parentConstraint(mirrorCtrl, mirrorJnt, mo=True)
         return geo, mirrorJnt
 
+    def BuildLightsToggle(self, masterCtrl):
+        # One keyable on/off switch on the master, wired straight into the visibility of every assigned object.
+        # Only those objects are affected, so headlight housings outside the list stay visible.
+        mc.addAttr(masterCtrl, ln="lightsOn", nn="Lights On", at="bool", dv=True, k=True)
+        for uuid in self.lightObjects:
+            obj = mc.ls(uuid, long=True)[0] # Look the object up again: parenting the body may have moved it
+            mc.connectAttr(f"{masterCtrl}.lightsOn", f"{obj}.visibility")
+
+
 class GeoField(QWidget):
     # A read-only name box with a <<< button that loads the selected mesh or group.
     # Optional inputs also get an x button that clears the box.
@@ -554,8 +602,34 @@ class GeoField(QWidget):
         return self.lineEdit.text()
 
 
+class MultiObjectField(GeoField):
+    # Like GeoField, but <<< loads every selected object. The box shows their names separated by commas.
+    def __init__(self, placeholder):
+        super().__init__(placeholder, optional=True)
+        self.objects = []
+        self.lineEdit.textChanged.connect(self.TextChanged)
+
+    def LoadBtnClicked(self):
+        try:
+            objects = CollectSelectedObjects()
+        except CarRiggerException as e:
+            QMessageBox.critical(self, "Failed to load the objects", f"{e}")
+            return
+        self.objects = objects
+        self.lineEdit.setText(", ".join(objects))
+        self.lineEdit.setToolTip("\n".join(objects))
+
+    def TextChanged(self, text):
+        if not text: # The x button cleared the box
+            self.objects = []
+            self.lineEdit.setToolTip("")
+
+    def GetObjects(self):
+        return list(self.objects)
+
+
 class WheelRowWidget(QWidget):
-    # One row in the UI: label, wheel geometry, optional brake geometry, steers checkbox
+    # One row in the UI: label, wheel geometry, steers checkbox
     def __init__(self, rowIndex):
         super().__init__()
         layout = QHBoxLayout()
@@ -571,17 +645,13 @@ class WheelRowWidget(QWidget):
         self.wheelField = GeoField("select the wheel, then click <<<")
         layout.addWidget(self.wheelField)
 
-        layout.addWidget(QLabel("brake:"))
-        self.brakeField = GeoField("optional brake mesh", optional=True)
-        layout.addWidget(self.brakeField)
 
         self.steersCheckBox = QCheckBox("steers")
         self.steersCheckBox.setChecked(defaultLabel.startswith("Front"))
         layout.addWidget(self.steersCheckBox)
 
     def GetWheelInfo(self):
-        return WheelInfo(self.labelLineEdit.text().strip(), self.wheelField.GetGeo(), self.steersCheckBox.isChecked(),
-                         self.brakeField.GetGeo())
+        return WheelInfo(self.labelLineEdit.text().strip(), self.wheelField.GetGeo(), self.steersCheckBox.isChecked())
 
 
 class CarRiggerWidget(QMayaWidget):
@@ -656,6 +726,12 @@ class CarRiggerWidget(QMayaWidget):
         self.rightMirrorField = GeoField("optional, pivot on the hinge", optional=True)
         rightMirrorLayout.addWidget(self.rightMirrorField)
 
+        lightsLayout = QHBoxLayout()
+        optionalLayout.addLayout(lightsLayout)
+        lightsLayout.addWidget(QLabel("lights: "))
+        self.lightsField = MultiObjectField("optional, select lights / glow meshes, then click <<<")
+        lightsLayout.addWidget(self.lightsField)
+
         ctrlScaleLayout = QHBoxLayout()
         masterLayout.addLayout(ctrlScaleLayout)
         ctrlScaleLayout.addWidget(QLabel("controller scale: "))
@@ -692,6 +768,7 @@ class CarRiggerWidget(QMayaWidget):
         self.rigger.steeringColumnTilt = self.columnTiltSpinBox.value()
         self.rigger.leftMirrorGeo = self.leftMirrorField.GetGeo()
         self.rigger.rightMirrorGeo = self.rightMirrorField.GetGeo()
+        self.rigger.lightObjects = self.lightsField.GetObjects()
         try:
             self.rigger.BuildCarRig()
         except CarRiggerException as e:

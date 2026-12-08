@@ -68,18 +68,18 @@ This is the rigging tools to help sped up rigging in Maya
 - Each wheel's pivot sits at its hub center (**Modify > Center Pivot**)
 - The wheels must not be inside the body group in the Outliner
 - The body's pivot does not matter. The body joint goes at the center of the body's bounding box
-- Optional parts (steering wheel, mirrors, brakes) must not be inside the body or wheel groups either
+- Optional parts (steering wheel, mirrors) must not be inside the body or wheel groups either
 - **Steering wheel:** pivot at its center (**Center Pivot**). If the column is tilted, enter the tilt in **column tilt** (degrees the top of the wheel leans forward toward the windshield)
 - **Side mirrors:** pivot on the hinge where the mirror meets the door (press **D** or **Insert** to move the pivot)
-- **Brake meshes:** the pivot does not matter
+- **Lights:** any lights, glow meshes or groups. They may stay inside the body group (they then drive with the car). The rig only toggles their visibility, so lights outside the body won't follow the car. Their visibility must not be locked, keyed or connected
 
 ### How to use Plugin
 1. Click the **Car Rigger** shelf button
 2. Enter a **car name / prefix** (EX: ColeSpeedster)
 3. Select the body mesh or group, then click **<<<** next to **body**
 4. Set the **number of wheels**. Each wheel gets a row with a label, a **<<<** button and a **steers** checkbox
-5. Load each wheel with its **<<<** button. Optionally load a brake mesh in the row's **brake** box
-6. Optionally load the **steering wheel**, **left mirror** and **right mirror** under **Optional Parts**. The **x** button clears an optional box
+5. Load each wheel with its **<<<** button
+6. Optionally load the **steering wheel**, **left mirror** and **right mirror** under **Optional Parts**. For **lights**, select one or more lights / glow meshes / groups and click **<<<**. The **x** button clears an optional box
 7. Click **Build Car Rig**. The whole build is one undo step
 
 ### Wheel roll
@@ -89,6 +89,7 @@ This is the rigging tools to help sped up rigging in Maya
 - **master_ctrl** (yellow circle with an arrow): moves and rotates the whole car. The wheels roll from how far the master moves along the car's own forward arrow, in any heading. One tire circumference gives one full revolution, and backing up rolls the other way. Sliding sideways or turning in place adds no roll
   - **Wheel Spin**: extra spin in degrees, added on top of the automatic roll
   - **Brake All**: brakes every wheel (see Brakes below)
+  - **Lights On** (only when lights were loaded): shows or hides every loaded light object together. Objects you didn't load, like the headlight housings, stay visible
 - **body_ctrl** (blue four-arrow curve above the roof): the body suspension. **Translate Y** lifts the body, **Rotate X** pitches it forward or backward, and **Rotate Z** rolls it side to side. Its pivot is at the center of the body, and the wheels stay on the road
 - **wheel_ctrl** (orange circles): translate a single wheel. **Spin Offset** adds extra spin to that wheel only. **Wheel Radius** comes from the wheel's bounding box and drives the automatic roll. Edit it in the Channel Box if a wheel rolls too fast or too slow. **Brake** brakes that wheel only
 - **steer_loc** (green locator in front of the car): slide it along X to steer. Centered is straight ahead
@@ -114,7 +115,6 @@ This is the rigging tools to help sped up rigging in Maya
             <prefix>_steeringWheel_jnt (optional, follows steeringWheel_spin_grp)
             <prefix>_L_mirror_jnt      (optional, follows L_mirror_ctrl, same for R)
           <prefix>_<Label>_wheel_jnt   (wheel geometry, follows its spin_grp)
-          <prefix>_<Label>_brake_jnt   (optional brake geometry, follows steer_grp or wheel_ctrl, no spin)
       <prefix>_wheel_ctrls_grp
         <prefix>_<Label>_wheel_ctrl_grp
           <prefix>_<Label>_wheel_ctrl
@@ -136,7 +136,7 @@ This is the rigging tools to help sped up rigging in Maya
 #### CarRiggerException
   - Reports invalid inputs (missing geometry, a wheel used twice, bad pivots)
 #### WheelInfo
-  - Stores one wheel row: its label, geometry, optional brake geometry, whether it steers, and its measured hub position and radius
+  - Stores one wheel row: its label, geometry, whether it steers, and its measured hub position and radius
 #### CarRigger
   - **ValidateInputs / CheckGeo / MeasureWheel**: check the inputs before any node is created. CheckGeo rejects geometry used twice or nested inside another input
   - **BuildRig**: builds the master control, body control and joints, the wheel control/steer/spin groups and joints, then parents the geometry to the joints
@@ -146,10 +146,13 @@ This is the rigging tools to help sped up rigging in Maya
   - **BuildSteering**: builds the steering reference and locator, plus the expressions that turn the locator's offset into one steer angle
   - **BuildSteeringWheel**: the interior steering wheel's tilt and spin groups, driven by the steer angle times the multiplier
   - **BuildMirror**: one rotate-only control and joint per side mirror, parented to the body control
+  - **ValidateLights / BuildLightsToggle**: check the loaded light objects, then add **Lights On** to the master and connect it to their visibility
 #### GeoField
   - A name box with a **<<<** load button (and an **x** clear button for optional inputs)
+#### MultiObjectField
+  - A GeoField that loads every selected object, used for the lights
 #### WheelRowWidget
-  - One UI row per wheel: label, wheel, optional brake, steers
+  - One UI row per wheel: label, wheel, steers
 #### CarRiggerWidget
   - Inherits from **QMayaWidget**, builds the tool window and adds or removes wheel rows when the wheel count changes
 
