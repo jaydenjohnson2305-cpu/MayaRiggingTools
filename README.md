@@ -28,39 +28,6 @@ This is the rigging tools to help sped up rigging in Maya
 ### Install.mel
   - Contains code used for intstalling your Tool into Maya
     - (When Dragged into Maya ViewPort it will add a shelf button for the "**Limb Rigger Tool**")
-## Limb Rigger
-
-<img src="./assets/screenCaptures/limbRiggerUI.png">
-
-### How to Install
-1. Download and extract full project folder
-2. Keep project files togther and place in safe location
-3. Open **Maya** and select the shelf you want your tool button to appear
-4. Locate **install.mel** in the Project folder
-5. Drag **install.mel** from your folder into Maya's viewport
-6. Click the **Limb Rigger** shelf button to open the tool
-### How to use Plugin
-1. Open the tool using the **Limb Rigger** shelf button
-2. Select three connected joints in order: **Root**, **Middle**, **End** (EX: Shoulder, Elbow, Wrist)
-3. Click **<<<** to collect joints. Their names appear in th Joints Field
-4. Enter a unique **namebase** (EX: Left_Arm) to name the rig
-5. Click **Rig Limb** to create the controls and group the rig under **nameBase**_rig_grp
-6. Select the plus-shaped blend controller and change **ikfk_blend** in the Channel Box:
-   
-   0 = FK
-   
-   1 = Ik
-
-## General Code Structure of limbRigger.py
-
-#### **Classes and Their Purpose**
-#### LimbRiggerException
-  - Inherits from Python's **Exceptions** and reports invalid joint selection 
-
-#### LimbRigger
-  - Stores the name base and selected joints, validates the joint chain, and builds th FK/IK controls, constraints, expressions, and rig group
-#### LimbRiggerWidget
-  - Inherits from **QMayaWidget**, builds the tool window, and connects its buttons and text fields to a **LimbRigger** instance. Displays selection errors in a message box
 ## Car Rigger
 
 ### Preparing the model
@@ -155,6 +122,40 @@ This is the rigging tools to help sped up rigging in Maya
   - One UI row per wheel: label, wheel, steers
 #### CarRiggerWidget
   - Inherits from **QMayaWidget**, builds the tool window and adds or removes wheel rows when the wheel count changes
+
+## Limb Rigger
+
+<img src="./assets/screenCaptures/limbRiggerUI.png">
+
+### How to Install
+1. Download and extract full project folder
+2. Keep project files togther and place in safe location
+3. Open **Maya** and select the shelf you want your tool button to appear
+4. Locate **install.mel** in the Project folder
+5. Drag **install.mel** from your folder into Maya's viewport
+6. Click the **Limb Rigger** shelf button to open the tool
+### How to use Plugin
+1. Open the tool using the **Limb Rigger** shelf button
+2. Select three connected joints in order: **Root**, **Middle**, **End** (EX: Shoulder, Elbow, Wrist)
+3. Click **<<<** to collect joints. Their names appear in th Joints Field
+4. Enter a unique **namebase** (EX: Left_Arm) to name the rig
+5. Click **Rig Limb** to create the controls and group the rig under **nameBase**_rig_grp
+6. Select the plus-shaped blend controller and change **ikfk_blend** in the Channel Box:
+   
+   0 = FK
+   
+   1 = Ik
+
+## General Code Structure of limbRigger.py
+
+#### **Classes and Their Purpose**
+#### LimbRiggerException
+  - Inherits from Python's **Exceptions** and reports invalid joint selection 
+
+#### LimbRigger
+  - Stores the name base and selected joints, validates the joint chain, and builds th FK/IK controls, constraints, expressions, and rig group
+#### LimbRiggerWidget
+  - Inherits from **QMayaWidget**, builds the tool window, and connects its buttons and text fields to a **LimbRigger** instance. Displays selection errors in a message box
 
 ## Dependencies
 #### **Class/Module**
