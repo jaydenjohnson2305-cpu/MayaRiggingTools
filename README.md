@@ -30,6 +30,10 @@ This is the rigging tools to help sped up rigging in Maya
     - (When Dragged into Maya ViewPort it will add a shelf button for the "**Limb Rigger Tool**")
 ## Car Rigger
 
+### Test scene
+- Open **scenes/TESTCars_Scene.mb** (Maya 2027, Arnold) for ready-to-rig test vehicles: a sports car, an army truck and a motorcycle
+- Scene units are feet. The textures are not included, so the models show without textures
+
 ### Preparing the model
 - The car faces **+Z** with **Y up** (+X is the car's left side)
 - Each wheel's pivot sits at its hub center (**Modify > Center Pivot**)
