@@ -27,7 +27,7 @@ These are rigging tools to help speed up rigging in Maya
     - Tells Python to look within your **src** folder so that your imports will work
 ### Install.mel
   - Contains code used for installing your tool into Maya
-    - (When dragged into the Maya viewport it will add a shelf button for the "**Limb Rigger Tool**")
+    - (When dragged into the Maya viewport it will add shelf buttons for the **Limb Rigger**, **Hand Rigger** and **Car Rigger** tools)
 ## Car Rigger
 
 ### How to Install
@@ -177,7 +177,8 @@ These are rigging tools to help speed up rigging in Maya
   - Creates and edits Maya objects, attributes, groups, constraints, IK handles, and expressions
 #### maya.OpenMaya.MVector
   - The MVector class, used to calculate vectors for positioning the pole vector and blend controls
-#### mayaRiggingTools.core.mayaUtilities
+#### mayaRiggingTools.core.mayaUtlities
+  - The file is really named **mayaUtlities.py** (missing the second "i"), and the imports use that spelling
   - Provides helpers for checking parents, creating controllers, and reading or setting positions
 #### mayaRiggingTools.core.mayaWidget
   - Provides the shared base class for the Maya tool window.
