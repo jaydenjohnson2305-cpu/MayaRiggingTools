@@ -36,7 +36,7 @@ This is the rigging tools to help sped up rigging in Maya
 - The wheels must not be inside the body group in the Outliner
 - The body's pivot does not matter. The body joint goes at the center of the body's bounding box
 - Optional parts (steering wheel, mirrors) must not be inside the body or wheel groups either
-- **Steering wheel:** pivot at its center (**Center Pivot**). If the column is tilted, enter the tilt in **column tilt** (degrees the top of the wheel leans forward toward the windshield)
+- **Steering wheel:** no pivot prep needed. The rig measures the wheel's spin axis (however much the column is tilted) and the center of its rim from the mesh. Load only the wheel itself, not the column or dashboard
 - **Side mirrors:** pivot on the hinge where the mirror meets the door (press **D** or **Insert** to move the pivot)
 - **Lights:** any lights, glow meshes or groups. They may stay inside the body group (they then drive with the car). The rig only toggles their visibility, so lights outside the body won't follow the car. Their visibility must not be locked, keyed or connected
 
@@ -89,7 +89,7 @@ This is the rigging tools to help sped up rigging in Maya
               <prefix>_<Label>_spin_grp
       <prefix>_body_ctrl_grp
         <prefix>_body_ctrl
-          <prefix>_steeringWheel_grp          (optional, tilted to the column)
+          <prefix>_steeringWheel_grp          (optional, at the rim center, Z along the column)
             <prefix>_steeringWheel_spin_grp
           <prefix>_L_mirror_ctrl_grp          (optional, same for R)
             <prefix>_L_mirror_ctrl
@@ -111,7 +111,8 @@ This is the rigging tools to help sped up rigging in Maya
   - **CreateFourArrowCurve**: the body suspension control's shape
   - **BuildWheelSpinExpression**: one expression per wheel that combines auto roll, Wheel Spin and Spin Offset, and holds the angle while braking
   - **BuildSteering**: builds the steering reference and locator, plus the expressions that turn the locator's offset into one steer angle
-  - **BuildSteeringWheel**: the interior steering wheel's tilt and spin groups, driven by the steer angle times the multiplier
+  - **MeasureSteeringWheel**: uses numpy to find the steering wheel's column axis (the direction its vertices spread the least) and its rim center
+  - **BuildSteeringWheel**: the interior steering wheel's column and spin groups, driven by the steer angle times the multiplier
   - **BuildMirror**: one rotate-only control and joint per side mirror, parented to the body control
   - **ValidateLights / BuildLightsToggle**: check the loaded light objects, then add **Lights On** to the master and connect it to their visibility
 #### GeoField
@@ -173,3 +174,5 @@ This is the rigging tools to help sped up rigging in Maya
 #### importlib
   - Imports Pyhton Library module
   - Re-excutes/Re-Loads the imported mayaWidget module
+#### numpy
+  - Ships with Maya. Car Rigger uses it to measure the steering wheel's column axis and rim center

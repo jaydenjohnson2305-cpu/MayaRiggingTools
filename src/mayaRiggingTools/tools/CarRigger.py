@@ -13,8 +13,8 @@
 #     The wheel joint, steer group and spin group are all placed on that pivot.
 #   * The body's pivot does not matter: the body joint is placed at the center of the body's bounding box.
 #   * Phase 2 parts must NOT be inside the body or wheel groups in the Outliner (the rig moves them itself).
-#   * Interior steering wheel: pivot at the center of the wheel (Center Pivot). If the steering column is tilted,
-#     enter the tilt in the UI (degrees the top of the wheel leans forward, toward the windshield).
+#   * Interior steering wheel: no pivot prep needed. The rig measures the wheel's spin axis (the steering column,
+#     however much it is tilted) and the center of its rim from the mesh itself. Load only the wheel, not the column.
 #   * Side mirrors: pivot on the hinge where the mirror meets the door (press D or Insert to move the pivot).
 #   * Lights: any lights, glow meshes or groups. The rig only connects their visibility to Lights On, it does not
 #     move them, so keep them inside the body group (or parent them there) if they should drive with the car.
@@ -27,6 +27,7 @@ importlib.reload(mayaRiggingTools.core.mayaUtlities) # Re-Loads mayaUtilities so
 
 import math
 import re
+import numpy as np # Ships with Maya. Used to measure the steering wheel's spin axis
 import maya.cmds as mc # Imports Maya command module
 import maya.mel as mel
 
@@ -135,7 +136,8 @@ class CarRigger:
 
         # Phase 2 optional parts. Empty string = not supplied.
         self.steeringWheelGeo = ""
-        self.steeringColumnTilt = 0.0 # Degrees the top of the steering wheel leans forward, toward the windshield
+        self.steeringWheelCenter = None # Center of the steering wheel's rim (measured by MeasureSteeringWheel)
+        self.steeringWheelAxis = None   # Direction of the steering column, pointing forward (measured)
         self.leftMirrorGeo = ""
         self.rightMirrorGeo = ""
         self.lightObjects = [] # Lights / glow meshes / groups shown and hidden by Lights On. Empty = no toggle
@@ -195,12 +197,50 @@ class CarRigger:
         # Phase 2 optional parts
         if self.steeringWheelGeo:
             self.steeringWheelGeo = self.CheckGeo(self.steeringWheelGeo, "the steering wheel", assignedGeo)
+            self.MeasureSteeringWheel()
         if self.leftMirrorGeo:
             self.leftMirrorGeo = self.CheckGeo(self.leftMirrorGeo, "the left mirror", assignedGeo)
         if self.rightMirrorGeo:
             self.rightMirrorGeo = self.CheckGeo(self.rightMirrorGeo, "the right mirror", assignedGeo)
 
         self.ValidateLights(assignedGeo)
+
+    def MeasureSteeringWheel(self):
+        # A steering wheel is a flat ring. Its spin axis (the column) is the direction in which its vertices
+        # spread out the LEAST, and the center of the rim is halfway between its edges inside the ring's plane.
+        # numpy's eigh() on the vertices' covariance gives those directions, sorted from least to most spread.
+        shapes = mc.listRelatives(self.steeringWheelGeo, ad=True, type="mesh", f=True, ni=True) or []
+        if not shapes:
+            raise CarRiggerException(f"The steering wheel {self.steeringWheelGeo} has no mesh in it")
+        points = []
+        for shape in shapes:
+            points += mc.xform(f"{shape}.vtx[*]", q=True, ws=True, t=True) # [x, y, z, x, y, z, ...]
+        points = np.array(points).reshape(-1, 3)
+
+        average = points.mean(axis=0)
+        spreads, directions = np.linalg.eigh(np.cov((points - average).T)) # Columns of directions = axes
+        axis, inPlane1, inPlane2 = directions[:, 0], directions[:, 1], directions[:, 2]
+
+        # If the thinnest direction isn't clearly thinner than the ring's width, this isn't a flat wheel
+        if spreads[0] > spreads[1] * 0.6:
+            raise CarRiggerException(f"{self.steeringWheelGeo} does not look like a flat steering wheel. "
+                                     "Load only the wheel, without the steering column or dashboard")
+        if axis[2] < 0:
+            axis = -axis # Point the axis forward, from the driver toward the dashboard (+Z)
+        if axis[2] < 0.5:
+            raise CarRiggerException(f"The steering wheel {self.steeringWheelGeo} does not face the driver. "
+                                     "Make sure the car faces +Z with Y up")
+
+        # Rim center: the middle of the wheel's extents along the two in-plane directions
+        offset1 = (points - average) @ inPlane1
+        offset2 = (points - average) @ inPlane2
+        center = (average + inPlane1 * (offset1.max() + offset1.min()) / 2
+                          + inPlane2 * (offset2.max() + offset2.min()) / 2)
+
+        self.steeringWheelAxis = [float(v) for v in axis]
+        self.steeringWheelCenter = [float(v) for v in center]
+        tilt = math.degrees(math.atan2(-axis[1], axis[2]))
+        print(f"Steering wheel: center {[round(v, 3) for v in self.steeringWheelCenter]}, column tilted {tilt:.1f} degrees")
 
     def ValidateLights(self, assignedGeo):
         # Light objects may sit inside the body group (glow meshes usually do), so they are not checked
@@ -519,15 +559,24 @@ class CarRigger:
 
     def BuildSteeringWheel(self, bodyCtrl, bodyJnt, steerRef, steerLoc):
         # Interior steering wheel. Hierarchy (rides on the body, so it lifts and tilts with it):
-        #   <p>_steeringWheel_grp (at the wheel's pivot, tilted to match the column) > <p>_steeringWheel_spin_grp
+        #   <p>_steeringWheel_grp (at the rim center, local Z along the column) > <p>_steeringWheel_spin_grp
         p = self.prefix
-        pivot = mc.xform(self.steeringWheelGeo, q=True, ws=True, rp=True)
+        center = self.steeringWheelCenter
 
-        # Rotating the group around X leans the top of the wheel forward, so its local Z axis runs down the column
-        tiltGrp = mc.group(empty=True, n=f"{p}_steeringWheel_grp", p=bodyCtrl)
-        mc.xform(tiltGrp, ws=True, t=pivot)
-        mc.setAttr(f"{tiltGrp}.rotateX", self.steeringColumnTilt)
-        spinGrp = mc.group(empty=True, n=f"{p}_steeringWheel_spin_grp", p=tiltGrp)
+        # Build the group's orientation from the measured column axis: Z = column (forward),
+        # X = the car's side direction (world up x Z), Y = the wheel's "up" (Z x X). Then rotateZ spins around the column.
+        zAxis = np.array(self.steeringWheelAxis)
+        xAxis = np.cross([0.0, 1.0, 0.0], zAxis)
+        xAxis /= np.linalg.norm(xAxis)
+        yAxis = np.cross(zAxis, xAxis)
+        rotation = list(xAxis) + [0] + list(yAxis) + [0] + list(zAxis) + [0, 0, 0, 0, 1]
+
+        columnGrp = mc.group(empty=True, n=f"{p}_steeringWheel_grp", p=bodyCtrl)
+        mc.xform(columnGrp, ws=True, m=[float(v) for v in rotation]) # Orientation only
+        # Position set separately: a matrix's translation is always read in centimeters, but t= uses the
+        # scene's units (ft, m...), the same units the wheel was measured in
+        mc.xform(columnGrp, ws=True, t=center)
+        spinGrp = mc.group(empty=True, n=f"{p}_steeringWheel_spin_grp", p=columnGrp)
 
         # The multiplier lives on the steering locator, next to the control that steers the car
         mc.addAttr(steerLoc, ln="steeringWheelMultiplier", nn="Steering Wheel Multiplier", at="double",
@@ -539,7 +588,7 @@ class CarRigger:
         mc.expression(n=f"{p}_steeringWheel_expr", s=(
             f"{spinGrp}.rotateZ = -{steerRef}.steerAngle * {steerLoc}.steeringWheelMultiplier;"))
 
-        steeringWheelJnt = CreateJoint(f"{p}_steeringWheel_jnt", pivot, bodyJnt)
+        steeringWheelJnt = CreateJoint(f"{p}_steeringWheel_jnt", center, bodyJnt)
         mc.parentConstraint(spinGrp, steeringWheelJnt, mo=True)
         return self.steeringWheelGeo, steeringWheelJnt
 
@@ -706,13 +755,6 @@ class CarRiggerWidget(QMayaWidget):
         steeringWheelLayout.addWidget(QLabel("steering wheel: "))
         self.steeringWheelField = GeoField("optional interior steering wheel", optional=True)
         steeringWheelLayout.addWidget(self.steeringWheelField)
-        steeringWheelLayout.addWidget(QLabel("column tilt: "))
-        self.columnTiltSpinBox = QDoubleSpinBox()
-        self.columnTiltSpinBox.setRange(-90, 90)
-        self.columnTiltSpinBox.setSuffix(" deg")
-        self.columnTiltSpinBox.setToolTip("Degrees the top of the steering wheel leans forward, toward the windshield.\n"
-                                          "0 = the wheel stands straight up. Many cars are around 20.")
-        steeringWheelLayout.addWidget(self.columnTiltSpinBox)
 
         leftMirrorLayout = QHBoxLayout()
         optionalLayout.addLayout(leftMirrorLayout)
@@ -765,7 +807,6 @@ class CarRiggerWidget(QMayaWidget):
         self.rigger.wheels = [row.GetWheelInfo() for row in self.wheelRows]
         self.rigger.controllerScale = self.ctrlScaleSpinBox.value()
         self.rigger.steeringWheelGeo = self.steeringWheelField.GetGeo()
-        self.rigger.steeringColumnTilt = self.columnTiltSpinBox.value()
         self.rigger.leftMirrorGeo = self.leftMirrorField.GetGeo()
         self.rigger.rightMirrorGeo = self.rightMirrorField.GetGeo()
         self.rigger.lightObjects = self.lightsField.GetObjects()
