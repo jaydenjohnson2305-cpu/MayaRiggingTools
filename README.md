@@ -30,6 +30,14 @@ This is the rigging tools to help sped up rigging in Maya
     - (When Dragged into Maya ViewPort it will add a shelf button for the "**Limb Rigger Tool**")
 ## Car Rigger
 
+### How to Install
+1. Download and extract full project folder
+2. Keep project files togther and place in safe location
+3. Open **Maya** and select the shelf you want your tool button to appear
+4. Locate **install.mel** in the Project folder
+5. Drag **install.mel** from your folder into Maya's viewport. This adds the **Car Rigger** button along with the other tools' buttons
+6. Click the **Car Rigger** shelf button to open the tool
+
 ### Test scene
 - Open **scenes/TESTCars_Scene.mb** (Maya 2027, Arnold) for ready-to-rig test vehicles: a sports car, an army truck and a Cole Speedster
 - Scene units are feet. The textures are not included, so the models show without textures
